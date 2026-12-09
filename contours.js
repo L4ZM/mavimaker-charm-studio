@@ -39,6 +39,9 @@ function contourPlan(layers,w,h){
     edges.set(key,[a,b]);
     for(const [u,v] of [[a,b],[b,a]]){if(!adj.has(u))adj.set(u,new Set());adj.get(u).add(v);original.set(u,[u%stride,-Math.floor(u/stride)]);}
   }
+  // A one-pixel island or hole has four vertices. Limit its shared corners
+  // to a quarter of a sample so smoothing cannot shrink it below the cap triangulation tolerance.
+  const tinyCorners=new Set(loops.flatMap(polygons=>polygons.filter(loop=>loop.length===4).flat()));
   let points=new Map(original);
   // Smooth only along the contour graph. Junctions stay fixed and a movement
   // cap protects narrow strokes. Shared interfaces cannot drift apart.
@@ -47,7 +50,7 @@ function contourPlan(layers,w,h){
     for(const [id,neighbors] of adj)if(neighbors.size===2){
       const [a,b]=[...neighbors].map(n=>points.get(n)),p=points.get(id),o=original.get(id);
       let q=[.5*p[0]+.25*(a[0]+b[0]),.5*p[1]+.25*(a[1]+b[1])];
-      const dx=q[0]-o[0],dy=q[1]-o[1],d=Math.hypot(dx,dy),limit=Math.min(1.25,.08*h/(+$('size').value||40));
+      const dx=q[0]-o[0],dy=q[1]-o[1],d=Math.hypot(dx,dy),limit=Math.min(tinyCorners.has(id)?.25:1.25,.08*h/(+$('size').value||40));
       if(d>limit)q=[o[0]+dx*limit/d,o[1]+dy*limit/d];next.set(id,q);
     }
     points=next;
