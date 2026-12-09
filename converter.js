@@ -34,10 +34,8 @@ process=function(){
   let x0=c.width,y0=c.height,x1=-1,y1=-1;
   for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(source[(y*c.width+x)*4+3]>=128){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
   if(x1<0)return status('La imagen no tiene píxeles visibles.');
-  const requestedHeight=+$('resolution').value,aspect=(x1-x0+1)/(y1-y0+1);
-  const maxSamples=1024**2;
-  const h=Math.max(1,Math.min(requestedHeight,Math.floor(Math.sqrt(maxSamples/aspect))));
-  const w=Math.max(1,Math.min(Math.round(h*aspect),Math.floor(maxSamples/h)));
+  const n=+$('resolution').value,w=Math.max(1,Math.round(n*(x1-x0+1)/(y1-y0+1))),h=n;
+  if(w*h>300000)return status('La proporción de imagen es demasiado ancha.');
   const data=sampleRaster(source,c.width,x0,y0,x1,y1,w,h),k=+$('maxcolors').value;
   // Fixed semantic seeds deliberately preserve the small red cross and avoid
   // spending multiple palette entries on the shaded hair or skin.
@@ -66,8 +64,7 @@ function sampleRaster(source,sourceWidth,x0,y0,x1,y1,w,h){
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const sx=x0+Math.min(x1-x0,Math.floor((x+.5)*(x1-x0+1)/w));
     const sy=y0+Math.min(y1-y0,Math.floor((y+.5)*(y1-y0+1)/h));
-    const from=(sy*sourceWidth+sx)*4,to=(y*w+x)*4;
-    for(let channel=0;channel<4;channel++)data[to+channel]=source[from+channel];
+    data.set(source.slice((sy*sourceWidth+sx)*4,(sy*sourceWidth+sx)*4+4),(y*w+x)*4);
   }
   return data;
 }
