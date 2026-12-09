@@ -18,6 +18,30 @@ function cleanLabels(labels,w,h){
   }
   return labels;
 }
+function cleanColorFringes(labels,w,h){
+  // Quantization can turn antialiased pixels between two flat colors into a
+  // third color. Remove unsupported samples only at multi-color interfaces.
+  for(let pass=0;pass<2;pass++){
+    const filtered=labels.slice();
+    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+      const i=y*w+x,current=labels[i];
+      if(current<0)continue;
+      const neighbors=[labels[i-w-1],labels[i-w],labels[i-w+1],labels[i-1],
+        labels[i+1],labels[i+w-1],labels[i+w],labels[i+w+1]];
+      if(neighbors.filter(label=>label===current).length>2)continue;
+      const alternatives=new Map();
+      for(const label of neighbors)if(label>=0&&label!==current){
+        alternatives.set(label,(alternatives.get(label)||0)+1);
+      }
+      if(alternatives.size<2)continue;
+      for(const [label,count] of alternatives)if(count>=4){
+        filtered[i]=label;
+        break;
+      }
+    }
+    labels.set(filtered);
+  }
+}
 function silhouette(labels,w,h){
   const mask=Uint8Array.from(labels,v=>v>=0?1:0),outside=new Uint8Array(w*h),q=[];
   function visit(i){if(!mask[i]&&!outside[i]){outside[i]=1;q.push(i);}}
@@ -43,6 +67,7 @@ process=function(){
   const colors=useJesus?JESUS_PALETTE.map(rgb):palette(data,k);
   const labels=new Int16Array(w*h).fill(-1);
   for(let i=0;i<labels.length;i++)if(data[i*4+3]>=128)labels[i]=nearest(Array.from(data.slice(i*4,i*4+3)),colors);
+  cleanColorFringes(labels,w,h);
   cleanLabels(labels,w,h);
   state.w=w;state.h=h;
   state.layers=[{name:'Base continua',color:JESUS_PALETTE[0],mask:silhouette(labels,w,h),height:+$('base').value}];
