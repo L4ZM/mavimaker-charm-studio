@@ -82,14 +82,24 @@ function getContourPlan(){
   return contourCache.plan;
 }
 drawPreviewOnly=function(){
-  const ctx=$('preview').getContext('2d');ctx.clearRect(0,0,400,400);if(!state.layers.length)return;
-  const p=getContourPlan(),scale=Math.min(370/(p.maxX-p.minX),370/(p.maxY-p.minY)),cx=(p.minX+p.maxX)/2,cy=(p.minY+p.maxY)/2;
-  state.layers.forEach((l,i)=>{ctx.beginPath();for(const loop of p.loops[i]){
-    loop.forEach((id,j)=>{const v=p.points.get(id),x=200+(v[0]-cx)*scale,y=200-(v[1]-cy)*scale;if(j)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.closePath();
-  }ctx.fillStyle=l.color;ctx.fill('evenodd');});
+  const preview=$('preview');
+  if(!state.layers.length){preview.replaceChildren();return;}
+  const plan=getContourPlan();
+  const scale=Math.min(370/(plan.maxX-plan.minX),370/(plan.maxY-plan.minY));
+  const cx=(plan.minX+plan.maxX)/2,cy=(plan.minY+plan.maxY)/2;
+  const paths=state.layers.map((layer,index)=>{
+    const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+    const segments=plan.loops[index].map(loop=>loop.map((id,i)=>{
+      const [x,y]=plan.points.get(id);
+      return (i?'L':'M')+(200+(x-cx)*scale).toFixed(4)+' '+(200-(y-cy)*scale).toFixed(4);
+    }).join('')+'Z');
+    path.setAttribute('d',segments.join(''));
+    path.setAttribute('fill',layer.color);
+    path.setAttribute('fill-rule','evenodd');
+    return path;
+  });
+  preview.replaceChildren(...paths);
 };
-const drawRasterUI=draw;
-draw=function(){drawRasterUI();drawPreviewOnly();};
 triangles=function(layer,index){
   const size=+$('size').value;
   if(!Number.isFinite(size)||size<=0||!Number.isFinite(layer.height)||layer.height<=0)throw Error('Medidas inválidas');
