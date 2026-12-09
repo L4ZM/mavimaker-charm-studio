@@ -56,14 +56,14 @@ function check(mesh){
  // Regression cases: holes, multiple holes, disconnected color islands, narrow
  // strokes and diagonal contacts must all remain closed after vector smoothing.
  const regressionMeshes=vm.runInContext(`(()=>{const backup={w:state.w,h:state.h,layers:state.layers};const cases=[];try{
-   for(const mode of ['donut','two-holes','thin-stroke','tiny-eye','diagonal']){
-     const w=13,h=13,labels=new Int16Array(w*h).fill(-1);
+   for(const mode of ['donut','two-holes','thin-stroke','tiny-eye','tiny-eye-at-512','diagonal']){
+     const w=13,h=mode==='tiny-eye-at-512'?512:13,labels=new Int16Array(w*h).fill(-1);
      for(let y=1;y<12;y++)for(let x=1;x<12;x++)labels[y*w+x]=0;
      if(mode==='donut')for(let y=3;y<10;y++)for(let x=3;x<10;x++)if(x<5||x>7||y<5||y>7)labels[y*w+x]=1;
      if(mode==='two-holes')for(const [x0,y0] of [[3,3],[8,8]])for(let y=y0;y<y0+2;y++)for(let x=x0;x<x0+2;x++)labels[y*w+x]=1;
      if(mode==='thin-stroke')for(let y=2;y<11;y++)labels[y*w+6]=1;
      if(mode==='diagonal'){labels.fill(-1);labels[5*w+5]=0;labels[6*w+6]=1;}
-     if(mode==='tiny-eye')labels[6*w+6]=1;
+     if(mode.startsWith('tiny-eye'))labels[6*w+6]=1;
      cleanLabels(labels,w,h);if(mode==='tiny-eye'&&labels[6*w+6]!==1)throw Error('Lost tiny eye');state.w=w;state.h=h;state.layers=[{height:2,mask:silhouette(labels,w,h)},...Array.from(new Set(Array.from(labels).filter(v=>v>=0)),j=>({height:.6,mask:Array.from(labels,v=>v===j?1:0)}))];
      cases.push({name:mode,meshes:state.layers.map((l,i)=>indexedMesh(triangles(l,i)))});
    }

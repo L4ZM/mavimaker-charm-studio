@@ -33,12 +33,17 @@ function pruneStraight(points){
   return p;
 }
 function contourPlan(layers,w,h){
-  const loops=layers.map(l=>boundaryLoops(l.mask,w,h)),adj=new Map(),original=new Map(),edges=new Map(),stride=w+1;
+  let loops=layers.map(l=>boundaryLoops(l.mask,w,h)),edges=new Map();
+  const adj=new Map(),original=new Map(),stride=w+1;
+  const edgeKey=(a,b)=>a<b?a+','+b:b+','+a;
   for(const polygons of loops)for(const loop of polygons)for(let i=0;i<loop.length;i++){
-    const a=loop[i],b=loop[(i+1)%loop.length],key=a<b?a+','+b:b+','+a;
+    const a=loop[i],b=loop[(i+1)%loop.length],key=edgeKey(a,b);
     edges.set(key,[a,b]);
     for(const [u,v] of [[a,b],[b,a]]){if(!adj.has(u))adj.set(u,new Set());adj.get(u).add(v);original.set(u,[u%stride,-Math.floor(u/stride)]);}
   }
+  // A one-pixel island or hole has four vertices. Limit its shared corners
+  // to a quarter of a sample so smoothing cannot shrink it below the cap triangulation tolerance.
+  const tinyCorners=new Set(loops.flatMap(polygons=>polygons.filter(loop=>loop.length===4).flat()));
   let points=new Map(original);
   // Smooth only along the contour graph. Junctions stay fixed and a movement
   // cap protects narrow strokes. Shared interfaces cannot drift apart.
@@ -47,16 +52,16 @@ function contourPlan(layers,w,h){
     for(const [id,neighbors] of adj)if(neighbors.size===2){
       const [a,b]=[...neighbors].map(n=>points.get(n)),p=points.get(id),o=original.get(id);
       let q=[.5*p[0]+.25*(a[0]+b[0]),.5*p[1]+.25*(a[1]+b[1])];
-      const dx=q[0]-o[0],dy=q[1]-o[1],d=Math.hypot(dx,dy),limit=Math.min(1.25,.08*h/(+$('size').value||40));
+      const dx=q[0]-o[0],dy=q[1]-o[1],d=Math.hypot(dx,dy),limit=Math.min(tinyCorners.has(id)?.25:1.25,.08*h/(+$('size').value||40));
       if(d>limit)q=[o[0]+dx*limit/d,o[1]+dy*limit/d];next.set(id,q);
     }
     points=next;
   }
   // Detect boundary intersections with a spatial grid and back off smoothing
   // when a very thin region would change topology.
-  function crosses(map){
+  function crosses(map,segments=edges){
     const bins=new Map(),cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
-    for(const [a,b] of edges.values()){
+    for(const [a,b] of segments.values()){
       const p=map.get(a),q=map.get(b);
       for(let x=Math.floor(Math.min(p[0],q[0]));x<=Math.floor(Math.max(p[0],q[0]));x++)for(let y=Math.floor(Math.min(p[1],q[1]));y<=Math.floor(Math.max(p[1],q[1]));y++){
         const key=x+','+y,bin=bins.get(key)||[];
@@ -71,6 +76,83 @@ function contourPlan(layers,w,h){
   let smoothingScale=1;
   while(crosses(points)&&smoothingScale>1/64){smoothingScale/=2;points=new Map([...points].map(([id,p])=>{const o=original.get(id);return[id,[(p[0]+o[0])/2,(p[1]+o[1])/2]];}));}
   if(crosses(points))throw Error('No se pudo suavizar conservando los contornos.');
+  // Simplify each shared boundary once, keeping junctions and small features.
+  // Three independent passes bound the accumulated deviation to 0.036 mm.
+  const modelSize=+$('size').value||40;
+  for(let pass=0;pass<3;pass++){
+    const removed=new Set(),shortcuts=new Set();
+    const smallLoops=new Set(loops.flatMap(polygons=>polygons.filter(loop=>loop.length<=6).flat()));
+    for(const [id,neighbors] of adj){
+      if(neighbors.size!==2||smallLoops.has(id))continue;
+      const [a,b]=neighbors;
+      const shortcut=edgeKey(a,b);
+      if(removed.has(a)||removed.has(b)||adj.get(a).has(b)||shortcuts.has(shortcut))continue;
+      const p=points.get(a),q=points.get(id),r=points.get(b);
+      const dx=r[0]-p[0],dy=r[1]-p[1],length=Math.hypot(dx,dy);
+      const along=(q[0]-p[0])*dx+(q[1]-p[1])*dy;
+      if(along<=0||along>=length*length)continue;
+      if(Math.abs(dx*(q[1]-p[1])-dy*(q[0]-p[0]))>length*.012*h/modelSize)continue;
+      removed.add(id);
+      shortcuts.add(shortcut);
+    }
+    if(!removed.size)break;
+    const nextEdges=new Map(edges);
+    for(const id of removed){
+      const [a,b]=adj.get(id);
+      nextEdges.delete(edgeKey(a,id));
+      nextEdges.delete(edgeKey(id,b));
+      nextEdges.set(edgeKey(a,b),[a,b]);
+    }
+    if(crosses(points,nextEdges))break;
+    for(const id of removed){
+      const [a,b]=adj.get(id);
+      adj.get(a).delete(id);adj.get(a).add(b);
+      adj.get(b).delete(id);adj.get(b).add(a);
+      adj.delete(id);
+    }
+    edges=nextEdges;
+    loops=loops.map(polygons=>polygons.map(loop=>loop.filter(id=>!removed.has(id))));
+  }
+
+  // Fit cubic Bézier spans to the retained knots. Each material on either
+  // side of a boundary reuses the same sampled points, in opposite order.
+  const curveEdges=new Map(),samples=new Map();
+  let nextId=(w+1)*(h+1);
+  const tangent=(id,other)=>{
+    const p=points.get(id),q=points.get(other);
+    const chord=[q[0]-p[0],q[1]-p[1]];
+    if(adj.get(id).size!==2||tinyCorners.has(id))return chord;
+    const neighbor=[...adj.get(id)].find(n=>n!==other);
+    const r=points.get(neighbor),incoming=[p[0]-r[0],p[1]-r[1]];
+    const length=Math.hypot(...chord),inLength=Math.hypot(...incoming);
+    const dot=incoming[0]*chord[0]+incoming[1]*chord[1];
+    if(dot<.85*length*inLength)return chord;
+    const direction=chord.map((v,i)=>v/length+incoming[i]/inLength);
+    const scale=Math.min(length,inLength)/Math.hypot(...direction);
+    return direction.map(v=>v*scale);
+  };
+  const tolerance=.015*h/modelSize;
+  for(const [key,[a,b]] of edges){
+    const p=points.get(a),q=points.get(b),u=tangent(a,b),v=tangent(b,a);
+    const dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
+    const deviation=Math.max(Math.abs(dx*u[1]-dy*u[0]),Math.abs(dx*v[1]-dy*v[0]))/(3*length);
+    const steps=Math.min(8,Math.ceil(Math.sqrt(deviation/tolerance)));
+    const ids=[a];
+    for(let i=1;i<steps;i++){
+      const t=i/steps,s=1-t,id=nextId++;
+      points.set(id,p.map((value,j)=>s*s*(1+2*t)*value+t*t*(3-2*t)*q[j]+s*s*t*u[j]+s*t*t*v[j]));
+      ids.push(id);
+    }
+    ids.push(b);
+    samples.set(key,ids);
+    for(let i=1;i<ids.length;i++)curveEdges.set(edgeKey(ids[i-1],ids[i]),[ids[i-1],ids[i]]);
+  }
+  if(!crosses(points,curveEdges)){
+    loops=loops.map(polygons=>polygons.map(loop=>loop.flatMap((a,i)=>{
+      const b=loop[(i+1)%loop.length],ids=samples.get(edgeKey(a,b));
+      return ids[0]===a?ids.slice(0,-1):ids.slice(1).reverse();
+    })));
+  }
   const basePoints=loops[0].flat().map(id=>points.get(id));
   let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
   for(const p of basePoints){minX=Math.min(minX,p[0]);maxX=Math.max(maxX,p[0]);minY=Math.min(minY,p[1]);maxY=Math.max(maxY,p[1]);}
