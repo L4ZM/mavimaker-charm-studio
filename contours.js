@@ -59,23 +59,37 @@ function contourPlan(layers,w,h){
   }
   // Detect boundary intersections with a spatial grid and back off smoothing
   // when a very thin region would change topology.
-  function crosses(map,segments=edges){
+  function crosses(map,segments=edges,affected){
     const bins=new Map(),cross=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
     for(const [a,b] of segments.values()){
       const p=map.get(a),q=map.get(b);
       for(let x=Math.floor(Math.min(p[0],q[0]));x<=Math.floor(Math.max(p[0],q[0]));x++)for(let y=Math.floor(Math.min(p[1],q[1]));y<=Math.floor(Math.max(p[1],q[1]));y++){
         const key=x+','+y,bin=bins.get(key)||[];
         for(const [c,d] of bin)if(a!==c&&a!==d&&b!==c&&b!==d){const r=map.get(c),s=map.get(d);
-          if(cross(p,q,r)*cross(p,q,s)<-1e-12&&cross(r,s,p)*cross(r,s,q)<-1e-12)return true;
+          if(cross(p,q,r)*cross(p,q,s)<-1e-12&&cross(r,s,p)*cross(r,s,q)<-1e-12){
+            if(!affected)return true;
+            for(const id of [a,b,c,d])affected.add(id);
+          }
         }
         bin.push([a,b]);bins.set(key,bin);
       }
     }
     return false;
   }
+  // Reduce movement only at intersecting segments. A tiny region should not
+  // bring the rest of the design back to a pixel grid.
   let smoothingScale=1;
-  while(crosses(points)&&smoothingScale>1/64){smoothingScale/=2;points=new Map([...points].map(([id,p])=>{const o=original.get(id);return[id,[(p[0]+o[0])/2,(p[1]+o[1])/2]];}));}
-  if(crosses(points))throw Error('No se pudo suavizar conservando los contornos.');
+  for(let pass=0;pass<12;pass++){
+    const affected=new Set();
+    crosses(points,edges,affected);
+    if(!affected.size)break;
+    smoothingScale/=2;
+    for(const id of affected){
+      const p=points.get(id),o=original.get(id);
+      points.set(id,pass>=8?o:[(p[0]+o[0])/2,(p[1]+o[1])/2]);
+    }
+  }
+  if(crosses(points))points=new Map(original);
   // Simplify each shared boundary once, keeping junctions and small features.
   // Three independent passes bound the accumulated deviation to 0.036 mm.
   const modelSize=+$('size').value||40;
@@ -136,7 +150,9 @@ function contourPlan(layers,w,h){
     const p=points.get(a),q=points.get(b),u=tangent(a,b),v=tangent(b,a);
     const dx=q[0]-p[0],dy=q[1]-p[1],length=Math.hypot(dx,dy);
     const deviation=Math.max(Math.abs(dx*u[1]-dy*u[0]),Math.abs(dx*v[1]-dy*v[0]))/(3*length);
-    const steps=Math.min(8,Math.ceil(Math.sqrt(deviation/tolerance)));
+    const steps=deviation>tolerance/8
+      ?Math.min(16,Math.ceil(Math.max(length/(.085*h/modelSize),Math.sqrt(deviation/tolerance))))
+      :1;
     const ids=[a];
     for(let i=1;i<steps;i++){
       const t=i/steps,s=1-t,id=nextId++;
